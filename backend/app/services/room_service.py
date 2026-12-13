@@ -22,16 +22,16 @@ from app.services.gemini_service import parse_guest_request
 
 
 SAMPLE_ROOMS = [
-    {"room_number": "101", "room_type": "Standard King", "status": RoomStatus.OCCUPIED, "guest_name": "Aarav Sharma"},
-    {"room_number": "102", "room_type": "Standard Queen", "status": RoomStatus.DIRTY, "guest_name": None},
-    {"room_number": "103", "room_type": "Deluxe Suite", "status": RoomStatus.READY, "guest_name": None},
-    {"room_number": "104", "room_type": "Standard King", "status": RoomStatus.OCCUPIED, "guest_name": "Priya Nair"},
-    {"room_number": "105", "room_type": "Twin Double", "status": RoomStatus.READY, "guest_name": None},
-    {"room_number": "106", "room_type": "Deluxe King", "status": RoomStatus.DIRTY, "guest_name": None},
-    {"room_number": "107", "room_type": "Standard Queen", "status": RoomStatus.OCCUPIED, "guest_name": "Rohan Verma"},
-    {"room_number": "108", "room_type": "Executive Suite", "status": RoomStatus.READY, "guest_name": None},
-    {"room_number": "109", "room_type": "Twin Double", "status": RoomStatus.READY, "guest_name": None},
-    {"room_number": "110", "room_type": "Penthouse Suite", "status": RoomStatus.OCCUPIED, "guest_name": "Meera Kapoor"},
+    {"room_number": "101", "room_type": "Standard", "status": RoomStatus.OCCUPIED, "guest_name": "Aarav Sharma"},
+    {"room_number": "102", "room_type": "Standard", "status": RoomStatus.DIRTY, "guest_name": "Vikram Joshi"},
+    {"room_number": "103", "room_type": "Deluxe", "status": RoomStatus.READY, "guest_name": "Neha Gupta"},
+    {"room_number": "104", "room_type": "Standard", "status": RoomStatus.OCCUPIED, "guest_name": "Priya Nair"},
+    {"room_number": "105", "room_type": "Deluxe", "status": RoomStatus.READY, "guest_name": "Kabir Malhotra"},
+    {"room_number": "106", "room_type": "Deluxe", "status": RoomStatus.DIRTY, "guest_name": "Ananya Iyer"},
+    {"room_number": "107", "room_type": "Standard", "status": RoomStatus.OCCUPIED, "guest_name": "Rohan Verma"},
+    {"room_number": "108", "room_type": "Suite", "status": RoomStatus.READY, "guest_name": "Siddharth Rao"},
+    {"room_number": "109", "room_type": "Deluxe", "status": RoomStatus.READY, "guest_name": "Pooja Desai"},
+    {"room_number": "110", "room_type": "Suite", "status": RoomStatus.OCCUPIED, "guest_name": "Meera Kapoor"},
 ]
 
 
