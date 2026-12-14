@@ -7,8 +7,7 @@ from app.models.housekeeping import Room, RoomStatus
 from app.schemas.housekeeping import (
     RoomOut,
     RoomDetailOut,
-    RoomStatusUpdate,
-    RoomCheckoutRequest,
+    RoomCheckInRequest,
     BookingEventIn,
 )
 from app.services import room_service
@@ -32,28 +31,19 @@ def get_room_details(room_id: int, db: Session = Depends(get_db)):
     return room_service.get_room_by_id(db, room_id)
 
 
-@router.patch("/{room_id}/status", response_model=RoomOut)
-def update_room_status(
+@router.post("/{room_id}/checkin", response_model=RoomDetailOut)
+def guest_checkin(
     room_id: int,
-    payload: RoomStatusUpdate,
+    payload: RoomCheckInRequest,
     db: Session = Depends(get_db),
 ):
     room = room_service.get_room_by_id(db, room_id)
-    room.status = payload.status
-    if payload.guest_name is not None:
-        room.guest_name = payload.guest_name
-    elif payload.status != RoomStatus.OCCUPIED:
-        room.guest_name = None
-
-    db.commit()
-    db.refresh(room)
-    return room
+    return room_service.checkin_room(db, room, guest_name=payload.guest_name)
 
 
 @router.post("/{room_id}/checkout", response_model=RoomDetailOut)
 def guest_checkout(
     room_id: int,
-    payload: Optional[RoomCheckoutRequest] = None,
     db: Session = Depends(get_db),
 ):
     room = room_service.get_room_by_id(db, room_id)
