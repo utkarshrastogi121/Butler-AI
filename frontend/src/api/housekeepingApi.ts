@@ -32,14 +32,12 @@ export async function fetchRoomDetail(roomId: number): Promise<RoomDetail> {
   return data;
 }
 
-export async function updateRoomStatus(
+export async function checkinRoom(
   roomId: number,
-  status: RoomStatus,
-  guestName?: string | null
-): Promise<Room> {
-  const { data } = await apiClient.patch<Room>(`/api/rooms/${roomId}/status`, {
-    status,
-    guest_name: guestName ?? null,
+  guestName: string
+): Promise<RoomDetail> {
+  const { data } = await apiClient.post<RoomDetail>(`/api/rooms/${roomId}/checkin`, {
+    guest_name: guestName,
   });
   return data;
 }
