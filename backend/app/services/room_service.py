@@ -23,21 +23,20 @@ from app.services.gemini_service import parse_guest_request
 
 SAMPLE_ROOMS = [
     {"room_number": "101", "room_type": "Standard", "status": RoomStatus.OCCUPIED, "guest_name": "Aarav Sharma"},
-    {"room_number": "102", "room_type": "Standard", "status": RoomStatus.DIRTY, "guest_name": "Vikram Joshi"},
-    {"room_number": "103", "room_type": "Deluxe", "status": RoomStatus.READY, "guest_name": "Neha Gupta"},
+    {"room_number": "102", "room_type": "Standard", "status": RoomStatus.DIRTY, "guest_name": None},
+    {"room_number": "103", "room_type": "Deluxe", "status": RoomStatus.READY, "guest_name": None},
     {"room_number": "104", "room_type": "Standard", "status": RoomStatus.OCCUPIED, "guest_name": "Priya Nair"},
-    {"room_number": "105", "room_type": "Deluxe", "status": RoomStatus.READY, "guest_name": "Kabir Malhotra"},
-    {"room_number": "106", "room_type": "Deluxe", "status": RoomStatus.DIRTY, "guest_name": "Ananya Iyer"},
+    {"room_number": "105", "room_type": "Deluxe", "status": RoomStatus.READY, "guest_name": None},
+    {"room_number": "106", "room_type": "Deluxe", "status": RoomStatus.DIRTY, "guest_name": None},
     {"room_number": "107", "room_type": "Standard", "status": RoomStatus.OCCUPIED, "guest_name": "Rohan Verma"},
-    {"room_number": "108", "room_type": "Suite", "status": RoomStatus.READY, "guest_name": "Siddharth Rao"},
-    {"room_number": "109", "room_type": "Deluxe", "status": RoomStatus.READY, "guest_name": "Pooja Desai"},
+    {"room_number": "108", "room_type": "Suite", "status": RoomStatus.READY, "guest_name": None},
+    {"room_number": "109", "room_type": "Deluxe", "status": RoomStatus.READY, "guest_name": None},
     {"room_number": "110", "room_type": "Suite", "status": RoomStatus.OCCUPIED, "guest_name": "Meera Kapoor"},
 ]
 
 
 def seed_initial_rooms(db: Session) -> None:
-    existing_count = db.query(Room).count()
-    if existing_count > 0:
+    if db.query(Room).count() > 0:
         return
 
     for item in SAMPLE_ROOMS:
@@ -73,6 +72,12 @@ def get_room_by_number(db: Session, room_number: str) -> Room:
 
 
 def checkout_room(db: Session, room: Room, event_timestamp: Optional[datetime] = None) -> Room:
+    if room.status != RoomStatus.OCCUPIED:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot check out Room {room.room_number}: current status is {room.status.value} (must be OCCUPIED).",
+        )
+
     room.status = RoomStatus.DIRTY
     room.guest_name = None
     if event_timestamp:
@@ -90,9 +95,15 @@ def checkout_room(db: Session, room: Room, event_timestamp: Optional[datetime] =
     return room
 
 
-def checkin_room(db: Session, room: Room, guest_name: Optional[str], event_timestamp: Optional[datetime] = None) -> Room:
+def checkin_room(db: Session, room: Room, guest_name: str, event_timestamp: Optional[datetime] = None) -> Room:
+    if room.status != RoomStatus.READY:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot check in Room {room.room_number}: current status is {room.status.value} (must be READY).",
+        )
+
     room.status = RoomStatus.OCCUPIED
-    room.guest_name = guest_name or "Checked-in Guest"
+    room.guest_name = guest_name.strip()
     if event_timestamp:
         room.last_event_timestamp = event_timestamp
 
@@ -105,6 +116,8 @@ def assign_cleaner_to_task(db: Session, task_id: int, cleaner_name: str) -> Clea
     task = db.query(CleaningTask).filter(CleaningTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail=f"Task with id {task_id} not found")
+    if task.status == TaskStatus.COMPLETED:
+        raise HTTPException(status_code=409, detail="Cannot assign a cleaner to an already completed task.")
 
     task.assigned_cleaner = cleaner_name.strip()
     if task.status == TaskStatus.PENDING:
@@ -119,12 +132,13 @@ def complete_cleaning_task(db: Session, task_id: int) -> CleaningTask:
     task = db.query(CleaningTask).filter(CleaningTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail=f"Task with id {task_id} not found")
+    if task.status == TaskStatus.COMPLETED:
+        raise HTTPException(status_code=409, detail="Task is already completed.")
 
     task.status = TaskStatus.COMPLETED
     task.completed_at = datetime.now(timezone.utc)
     db.flush()
 
-    # If a checkout cleaning task was completed, mark room READY when no open checkout tasks remain
     if task.task_type == TaskType.CHECKOUT_CLEANING:
         open_checkout_tasks = (
             db.query(CleaningTask)
@@ -192,6 +206,11 @@ def resolve_guest_request(db: Session, request_id: int, payload: GuestRequestRes
     guest_req = db.query(GuestRequest).filter(GuestRequest.id == request_id).first()
     if not guest_req:
         raise HTTPException(status_code=404, detail=f"Guest request {request_id} not found")
+    if guest_req.review_status != RequestReviewStatus.NEEDS_REVIEW:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Guest request {request_id} has already been {guest_req.review_status.value}.",
+        )
 
     guest_req.parsed_task = payload.parsed_task
     guest_req.parsed_note = payload.parsed_note
@@ -232,14 +251,40 @@ def process_booking_event(db: Session, event: BookingEventIn) -> dict:
 
     room = get_room_by_number(db, event.room_number)
 
-    # Normalize incoming timestamp to UTC-aware datetime
     incoming_ts = (
         event.event_timestamp
         if event.event_timestamp.tzinfo is not None
         else event.event_timestamp.replace(tzinfo=timezone.utc)
     )
 
-    # Log the event so duplicates are never reprocessed
+    # 2. Out-of-order check (log event_id so replays don't re-evaluate)
+    if room.last_event_timestamp is not None:
+        last_ts = (
+            room.last_event_timestamp
+            if room.last_event_timestamp.tzinfo is not None
+            else room.last_event_timestamp.replace(tzinfo=timezone.utc)
+        )
+        if incoming_ts <= last_ts:
+            db.add(
+                BookingEventLog(
+                    event_id=event.event_id,
+                    room_number=room.room_number,
+                    event_type=event.event_type,
+                    event_timestamp=incoming_ts,
+                )
+            )
+            db.commit()
+            return {
+                "status": "IGNORED_OUT_OF_ORDER",
+                "detail": f"Event '{event.event_id}' ({incoming_ts.isoformat()}) is older than latest room event ({last_ts.isoformat()}).",
+            }
+
+    # 3. Apply valid state transition (raises 409 if invalid for current room state)
+    if event.event_type == "CHECK_OUT":
+        checkout_room(db, room, event_timestamp=incoming_ts)
+    elif event.event_type == "CHECK_IN":
+        checkin_room(db, room, guest_name=event.guest_name or "Guest", event_timestamp=incoming_ts)
+
     db.add(
         BookingEventLog(
             event_id=event.event_id,
@@ -248,26 +293,7 @@ def process_booking_event(db: Session, event: BookingEventIn) -> dict:
             event_timestamp=incoming_ts,
         )
     )
-
-    # 2. Out-of-order check
-    if room.last_event_timestamp is not None:
-        last_ts = (
-            room.last_event_timestamp
-            if room.last_event_timestamp.tzinfo is not None
-            else room.last_event_timestamp.replace(tzinfo=timezone.utc)
-        )
-        if incoming_ts <= last_ts:
-            db.commit()
-            return {
-                "status": "IGNORED_OUT_OF_ORDER",
-                "detail": f"Event '{event.event_id}' ({incoming_ts.isoformat()}) is older than latest room event ({last_ts.isoformat()}).",
-            }
-
-    # 3. Apply valid state transition
-    if event.event_type == "CHECK_OUT":
-        checkout_room(db, room, event_timestamp=incoming_ts)
-    elif event.event_type == "CHECK_IN":
-        checkin_room(db, room, guest_name=event.guest_name, event_timestamp=incoming_ts)
+    db.commit()
 
     return {
         "status": "PROCESSED",

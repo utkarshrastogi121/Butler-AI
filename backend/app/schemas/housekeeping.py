@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, AliasChoices, field_validator, model_validator
 from app.models.housekeeping import RoomStatus, TaskType, TaskStatus, RequestReviewStatus
 
 
@@ -24,21 +24,59 @@ class GeminiParsedRequest(BaseModel):
 
 
 # --- Room Schemas ---
-class RoomStatusUpdate(BaseModel):
-    status: RoomStatus
-    guest_name: Optional[str] = None
+class RoomCheckInRequest(BaseModel):
+    guest_name: str = Field(..., min_length=1, max_length=100)
 
-
-class RoomCheckoutRequest(BaseModel):
-    guest_name: Optional[str] = None
+    @field_validator("guest_name")
+    @classmethod
+    def strip_guest_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("guest_name cannot be blank")
+        return cleaned
 
 
 class BookingEventIn(BaseModel):
     event_id: str = Field(..., min_length=1, max_length=100)
-    room_number: str = Field(..., min_length=1, max_length=10)
-    event_type: str = Field(..., pattern="^(CHECK_IN|CHECK_OUT)$")
+    room_number: str = Field(
+        ...,
+        min_length=1,
+        max_length=10,
+        validation_alias=AliasChoices("room_number", "room"),
+    )
+    event_type: str = Field(
+        ...,
+        validation_alias=AliasChoices("event_type", "type"),
+    )
     guest_name: Optional[str] = None
-    event_timestamp: datetime
+    event_timestamp: datetime = Field(
+        ...,
+        validation_alias=AliasChoices("event_timestamp", "occurred_at"),
+    )
+
+    @field_validator("event_type", mode="before")
+    @classmethod
+    def normalize_event_type(cls, v: str) -> str:
+        if not isinstance(v, str):
+            raise ValueError("event_type must be a string")
+        normalized = v.strip().upper().replace("-", "_")
+        mapping = {
+            "CHECKOUT": "CHECK_OUT",
+            "CHECK_OUT": "CHECK_OUT",
+            "CHECKIN": "CHECK_IN",
+            "CHECK_IN": "CHECK_IN",
+        }
+        if normalized not in mapping:
+            raise ValueError("event_type must be check_in/checkin or check_out/checkout")
+        return mapping[normalized]
+
+    @model_validator(mode="after")
+    def validate_guest_name_for_checkin(self) -> "BookingEventIn":
+        if self.event_type == "CHECK_IN" and (not self.guest_name or not self.guest_name.strip()):
+            raise ValueError("guest_name is required for check-in events")
+        if self.guest_name:
+            self.guest_name = self.guest_name.strip()
+        return self
 
 
 class RoomOut(BaseModel):
@@ -56,10 +94,6 @@ class RoomOut(BaseModel):
 # --- Cleaning Task Schemas ---
 class TaskAssignRequest(BaseModel):
     assigned_cleaner: str = Field(..., min_length=1, max_length=100)
-
-
-class TaskStatusUpdate(BaseModel):
-    status: TaskStatus
 
 
 class CleaningTaskOut(BaseModel):
