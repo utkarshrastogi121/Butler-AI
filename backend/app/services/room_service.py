@@ -71,39 +71,54 @@ def get_room_by_number(db: Session, room_number: str) -> Room:
     return room
 
 
-def checkout_room(db: Session, room: Room, event_timestamp: Optional[datetime] = None) -> Room:
-    if room.status != RoomStatus.OCCUPIED:
+def checkout_room(
+    db: Session,
+    room: Room,
+    event_timestamp: Optional[datetime] = None,
+    from_booking_event: bool = False,
+) -> Room:
+    if not from_booking_event and room.status != RoomStatus.OCCUPIED:
         raise HTTPException(
             status_code=409,
             detail=f"Cannot check out Room {room.room_number}: current status is {room.status.value} (must be OCCUPIED).",
         )
 
+    was_dirty = room.status == RoomStatus.DIRTY
     room.status = RoomStatus.DIRTY
     room.guest_name = None
     if event_timestamp:
         room.last_event_timestamp = event_timestamp
 
-    task = CleaningTask(
-        room_id=room.id,
-        task_type=TaskType.CHECKOUT_CLEANING,
-        description=f"Full checkout cleaning for Room {room.room_number}",
-        status=TaskStatus.PENDING,
-    )
-    db.add(task)
+    if not was_dirty:
+        db.add(
+            CleaningTask(
+                room_id=room.id,
+                task_type=TaskType.CHECKOUT_CLEANING,
+                description=f"Full checkout cleaning for Room {room.room_number}",
+                status=TaskStatus.PENDING,
+            )
+        )
+
     db.commit()
     db.refresh(room)
     return room
 
 
-def checkin_room(db: Session, room: Room, guest_name: str, event_timestamp: Optional[datetime] = None) -> Room:
-    if room.status != RoomStatus.READY:
+def checkin_room(
+    db: Session,
+    room: Room,
+    guest_name: str,
+    event_timestamp: Optional[datetime] = None,
+    from_booking_event: bool = False,
+) -> Room:
+    if not from_booking_event and room.status != RoomStatus.READY:
         raise HTTPException(
             status_code=409,
             detail=f"Cannot check in Room {room.room_number}: current status is {room.status.value} (must be READY).",
         )
 
     room.status = RoomStatus.OCCUPIED
-    room.guest_name = guest_name.strip()
+    room.guest_name = guest_name.strip() or "Guest"
     if event_timestamp:
         room.last_event_timestamp = event_timestamp
 
@@ -151,7 +166,8 @@ def complete_cleaning_task(db: Session, task_id: int) -> CleaningTask:
         )
         if open_checkout_tasks == 0:
             room = get_room_by_id(db, task.room_id)
-            room.status = RoomStatus.READY
+            if room.status == RoomStatus.DIRTY:
+                room.status = RoomStatus.READY
 
     db.commit()
     db.refresh(task)
@@ -257,7 +273,7 @@ def process_booking_event(db: Session, event: BookingEventIn) -> dict:
         else event.event_timestamp.replace(tzinfo=timezone.utc)
     )
 
-    # 2. Out-of-order check (log event_id so replays don't re-evaluate)
+    # 2. Out-of-order check
     if room.last_event_timestamp is not None:
         last_ts = (
             room.last_event_timestamp
@@ -279,11 +295,17 @@ def process_booking_event(db: Session, event: BookingEventIn) -> dict:
                 "detail": f"Event '{event.event_id}' ({incoming_ts.isoformat()}) is older than latest room event ({last_ts.isoformat()}).",
             }
 
-    # 3. Apply valid state transition (raises 409 if invalid for current room state)
+    # 3. Apply valid state transition (booking events are source of truth)
     if event.event_type == "CHECK_OUT":
-        checkout_room(db, room, event_timestamp=incoming_ts)
+        checkout_room(db, room, event_timestamp=incoming_ts, from_booking_event=True)
     elif event.event_type == "CHECK_IN":
-        checkin_room(db, room, guest_name=event.guest_name or "Guest", event_timestamp=incoming_ts)
+        checkin_room(
+            db,
+            room,
+            guest_name=event.guest_name or "Guest",
+            event_timestamp=incoming_ts,
+            from_booking_event=True,
+        )
 
     db.add(
         BookingEventLog(

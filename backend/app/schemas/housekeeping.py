@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Optional
-from pydantic import BaseModel, Field, ConfigDict, AliasChoices, field_validator, model_validator
+from pydantic import BaseModel, Field, ConfigDict, AliasChoices, field_validator
 from app.models.housekeeping import RoomStatus, TaskType, TaskStatus, RequestReviewStatus
 
 
@@ -69,14 +69,6 @@ class BookingEventIn(BaseModel):
         if normalized not in mapping:
             raise ValueError("event_type must be check_in/checkin or check_out/checkout")
         return mapping[normalized]
-
-    @model_validator(mode="after")
-    def validate_guest_name_for_checkin(self) -> "BookingEventIn":
-        if self.event_type == "CHECK_IN" and (not self.guest_name or not self.guest_name.strip()):
-            raise ValueError("guest_name is required for check-in events")
-        if self.guest_name:
-            self.guest_name = self.guest_name.strip()
-        return self
 
 
 class RoomOut(BaseModel):
