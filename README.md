@@ -3,8 +3,8 @@
 Full-stack hotel housekeeping management system built with **FastAPI**, **SQLAlchemy**, **PostgreSQL / SQLite**, **Google Gemini AI (`gemini-3.5-flash-lite`)**, and **React + TypeScript + Tailwind CSS**.
 
 ## Live Links
-- **Live App (Vercel):** `<  >`
-- **API Docs (Render):** `<  >/docs`
+- **Live App (Vercel):** `https://butler-ai-chi.vercel.app/`
+- **API Docs (Render):** `https://butler-ai-backend.onrender.com/docs`
 
 ## Architecture & Decisions
 - **Grouped Housekeeping Board:** Rooms (`101`–`110`) are grouped by `Dirty`, `Occupied`, and `Ready` with live counts, status filter tabs, and empty-filter states.
