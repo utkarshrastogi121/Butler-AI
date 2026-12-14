@@ -9,7 +9,7 @@ import type {
 import {
   fetchRooms,
   fetchRoomDetail,
-  updateRoomStatus,
+  checkinRoom,
   checkoutRoom,
   fetchTasks,
   assignCleaner,
@@ -57,7 +57,7 @@ export function useHousekeeping() {
         setSelectedRoom(updatedDetail);
       }
     } catch {
-      setError('Unable to reach the FastAPI backend at http://127.0.0.1:8000.');
+      setError('Unable to reach the FastAPI backend.');
     } finally {
       setLoading(false);
     }
@@ -76,6 +76,19 @@ export function useHousekeeping() {
     }
   };
 
+  const handleCheckin = async (roomId: number, guestName: string) => {
+    setBusyRoomId(roomId);
+    try {
+      await checkinRoom(roomId, guestName);
+      await refresh(selectedRoom?.id === roomId ? roomId : undefined);
+      showToast(`Checked in ${guestName}`);
+    } catch {
+      showToast('Check-in failed — room must be Ready');
+    } finally {
+      setBusyRoomId(null);
+    }
+  };
+
   const handleCheckout = async (roomOrId: Room | number) => {
     const roomId = typeof roomOrId === 'number' ? roomOrId : roomOrId.id;
     setBusyRoomId(roomId);
@@ -84,20 +97,10 @@ export function useHousekeeping() {
       await refresh(selectedRoom?.id === roomId ? roomId : undefined);
       showToast('Guest checked out — cleaning task created');
     } catch {
-      showToast('Checkout failed');
+      showToast('Checkout failed — room must be Occupied');
     } finally {
       setBusyRoomId(null);
     }
-  };
-
-  const handleStatusChange = async (
-    roomId: number,
-    status: RoomStatus,
-    guestName?: string
-  ) => {
-    await updateRoomStatus(roomId, status, guestName);
-    await refresh(selectedRoom?.id === roomId ? roomId : undefined);
-    showToast(`Room status updated to ${status}`);
   };
 
   const handleAssignCleaner = async (taskId: number, cleanerName: string) => {
@@ -184,8 +187,8 @@ export function useHousekeeping() {
     toast,
     refresh,
     selectRoom,
+    handleCheckin,
     handleCheckout,
-    handleStatusChange,
     handleAssignCleaner,
     handleCompleteTask,
     handleCreateRequest,

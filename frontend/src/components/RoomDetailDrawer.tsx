@@ -7,28 +7,23 @@ import {
   MessageSquare,
   AlertCircle,
   LogOut,
+  LogIn,
 } from 'lucide-react';
-import type { RoomDetail, RoomStatus } from '../types/housekeeping';
+import type { RoomDetail } from '../types/housekeeping';
 
 interface RoomDetailDrawerProps {
   room: RoomDetail | null;
   onClose: () => void;
-  onStatusChange: (roomId: number, status: RoomStatus, guestName?: string) => Promise<void>;
+  onCheckin: (roomId: number, guestName: string) => Promise<void>;
   onCheckout: (roomId: number) => Promise<void>;
   onAssignCleaner: (taskId: number, cleanerName: string) => Promise<void>;
   onCompleteTask: (taskId: number) => Promise<void>;
 }
 
-const STATUS_OPTIONS: { value: RoomStatus; label: string }[] = [
-  { value: 'READY', label: 'Ready' },
-  { value: 'OCCUPIED', label: 'Occupied' },
-  { value: 'DIRTY', label: 'Dirty' },
-];
-
 export default function RoomDetailDrawer({
   room,
   onClose,
-  onStatusChange,
+  onCheckin,
   onCheckout,
   onAssignCleaner,
   onCompleteTask,
@@ -39,15 +34,23 @@ export default function RoomDetailDrawer({
 
   if (!room) return null;
 
-  const handleStatusSelect = async (newStatus: RoomStatus) => {
-    setBusyId(`status-${newStatus}`);
+  const handleCheckinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = guestNameInput.trim();
+    if (!trimmed) return;
+    setBusyId('checkin');
     try {
-      const name =
-        newStatus === 'OCCUPIED'
-          ? guestNameInput.trim() || room.guest_name || 'Walk-in Guest'
-          : undefined;
-      await onStatusChange(room.id, newStatus, name);
+      await onCheckin(room.id, trimmed);
       setGuestNameInput('');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCheckoutClick = async () => {
+    setBusyId('checkout');
+    try {
+      await onCheckout(room.id);
     } finally {
       setBusyId(null);
     }
@@ -76,11 +79,7 @@ export default function RoomDetailDrawer({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30 backdrop-blur-[2px]">
-      <div
-        className="fixed inset-0"
-        onClick={onClose}
-        aria-hidden="true"
-      />
+      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
 
       <aside className="relative z-10 w-full max-w-md bg-white h-full shadow-2xl border-l border-slate-200 flex flex-col">
         {/* Header */}
@@ -92,6 +91,9 @@ export default function RoomDetailDrawer({
               </h2>
               <span className="text-xs font-medium text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
                 {room.room_type}
+              </span>
+              <span className="text-xs font-semibold text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                {room.status}
               </span>
             </div>
             {room.guest_name && (
@@ -112,70 +114,57 @@ export default function RoomDetailDrawer({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {/* Room Status Control */}
+          {/* Lifecycle Action */}
           <section>
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2.5">
-              Room Status
+              Room Action
             </label>
-            <div className="grid grid-cols-3 gap-2 bg-slate-100 p-1 rounded-xl">
-              {STATUS_OPTIONS.map((opt) => {
-                const active = room.status === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    disabled={busyId !== null}
-                    onClick={() => handleStatusSelect(opt.value)}
-                    className={`py-2 text-xs font-semibold rounded-lg transition ${
-                      active
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
 
-            {room.status !== 'OCCUPIED' ? (
-              <div className="mt-3 flex gap-2">
+            {room.status === 'READY' && (
+              <form onSubmit={handleCheckinSubmit} className="flex gap-2">
                 <input
                   type="text"
+                  required
                   value={guestNameInput}
                   onChange={(e) => setGuestNameInput(e.target.value)}
-                  placeholder="Guest name for check-in..."
-                  className="flex-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-400"
+                  placeholder="Enter guest name to check in..."
+                  className="flex-1 rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-400"
                 />
                 <button
-                  type="button"
-                  disabled={busyId !== null}
-                  onClick={() => handleStatusSelect('OCCUPIED')}
-                  className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 transition"
+                  type="submit"
+                  disabled={busyId !== null || !guestNameInput.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-40 transition"
                 >
+                  <LogIn className="w-3.5 h-3.5" />
                   Check In
                 </button>
-              </div>
-            ) : (
+              </form>
+            )}
+
+            {room.status === 'OCCUPIED' && (
               <button
                 type="button"
                 disabled={busyId !== null}
-                onClick={() => onCheckout(room.id)}
-                className="mt-3 w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition"
+                onClick={handleCheckoutClick}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 transition"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 Check Out Guest & Create Cleaning Task
               </button>
             )}
+
+            {room.status === 'DIRTY' && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900">
+                Room is awaiting checkout cleaning. Complete the cleaning task below to mark this room <strong>Ready</strong>.
+              </div>
+            )}
           </section>
 
           {/* Cleaning Tasks */}
           <section>
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Housekeeping Tasks ({room.tasks.length})
-              </h3>
-            </div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
+              Housekeeping Tasks ({room.tasks.length})
+            </h3>
 
             {room.tasks.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-400">
@@ -233,7 +222,6 @@ export default function RoomDetailDrawer({
                         )}
                       </div>
 
-                      {/* Cleaner Assignment */}
                       <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
                         {task.assigned_cleaner ? (
                           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
@@ -276,7 +264,7 @@ export default function RoomDetailDrawer({
             )}
           </section>
 
-          {/* Guest Requests History for this Room */}
+          {/* Guest Requests History */}
           <section>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
               Guest Messages ({room.guest_requests.length})
