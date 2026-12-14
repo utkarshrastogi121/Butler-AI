@@ -1,4 +1,3 @@
-from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
@@ -51,7 +50,7 @@ def test_full_room_lifecycle_and_invalid_transition_guards():
     room_102 = next(r for r in rooms if r["room_number"] == "102")  # DIRTY
     room_103 = next(r for r in rooms if r["room_number"] == "103")  # READY
 
-    # Invalid transitions must return 409 Conflict
+    # Manual transitions enforce strict state machine (409 Conflict)
     assert client.post(f"/api/rooms/{room_102['id']}/checkout").status_code == 409
     assert client.post(f"/api/rooms/{room_103['id']}/checkout").status_code == 409
     assert client.post(f"/api/rooms/{room_101['id']}/checkin", json={"guest_name": "Test"}).status_code == 409
@@ -72,49 +71,46 @@ def test_full_room_lifecycle_and_invalid_transition_guards():
     assert client.patch(f"/api/tasks/{task_id}/assign", json={"assigned_cleaner": "Ravi"}).status_code == 409
 
 
-def test_butler_booking_event_aliases_dedup_and_ordering():
-    t1 = datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc)
-    t0 = t1 - timedelta(hours=1)
+def test_butler_exact_four_event_sample():
+    events = [
+        {"event_id": "e1", "type": "checkout", "room": "101", "occurred_at": "2026-12-14T10:00:00Z"},
+        {"event_id": "e1", "type": "checkout", "room": "101", "occurred_at": "2026-12-14T10:00:00Z"},
+        {"event_id": "e2", "type": "checkin", "room": "102", "occurred_at": "2026-12-14T14:00:00Z"},
+        {"event_id": "e3", "type": "checkout", "room": "102", "occurred_at": "2026-12-14T09:00:00Z"},
+    ]
 
-    # Butler's exact payload keys: event_id, type, room, occurred_at
-    res = client.post(
-        "/api/rooms/events",
-        json={
-            "event_id": "e1",
-            "type": "checkout",
-            "room": "101",
-            "occurred_at": t1.isoformat(),
-        },
-    )
-    assert res.status_code == 200
-    assert res.json()["status"] == "PROCESSED"
+    r1 = client.post("/api/rooms/events", json=events[0])
+    assert r1.status_code == 200
+    assert r1.json()["status"] == "PROCESSED"
 
-    # Duplicate event_id is ignored
-    dup = client.post(
-        "/api/rooms/events",
-        json={
-            "event_id": "e1",
-            "type": "checkout",
-            "room": "101",
-            "occurred_at": t1.isoformat(),
-        },
-    )
-    assert dup.status_code == 200
-    assert dup.json()["status"] == "IGNORED_DUPLICATE"
+    r2 = client.post("/api/rooms/events", json=events[1])
+    assert r2.status_code == 200
+    assert r2.json()["status"] == "IGNORED_DUPLICATE"
 
-    # Out-of-order older event is ignored
-    stale = client.post(
-        "/api/rooms/events",
-        json={
-            "event_id": "e0",
-            "type": "checkin",
-            "room": "101",
-            "guest_name": "Late Guest",
-            "occurred_at": t0.isoformat(),
-        },
-    )
-    assert stale.status_code == 200
-    assert stale.json()["status"] == "IGNORED_OUT_OF_ORDER"
+    r3 = client.post("/api/rooms/events", json=events[2])
+    assert r3.status_code == 200
+    assert r3.json()["status"] == "PROCESSED"
+
+    r4 = client.post("/api/rooms/events", json=events[3])
+    assert r4.status_code == 200
+    assert r4.json()["status"] == "IGNORED_OUT_OF_ORDER"
+
+    rooms = client.get("/api/rooms/").json()
+    room_101 = next(r for r in rooms if r["room_number"] == "101")
+    room_102 = next(r for r in rooms if r["room_number"] == "102")
+
+    # Ending state: 101 DIRTY with 1 open task, 102 OCCUPIED
+    assert room_101["status"] == "DIRTY"
+    room_101_detail = client.get(f"/api/rooms/{room_101['id']}").json()
+    assert len(room_101_detail["tasks"]) == 1
+
+    assert room_102["status"] == "OCCUPIED"
+
+    # Completing 102's seeded old cleaning task must NOT flip an OCCUPIED room to READY
+    room_102_detail = client.get(f"/api/rooms/{room_102['id']}").json()
+    old_task_id = room_102_detail["tasks"][0]["id"]
+    assert client.patch(f"/api/tasks/{old_task_id}/complete").status_code == 200
+    assert client.get(f"/api/rooms/{room_102['id']}").json()["status"] == "OCCUPIED"
 
 
 @patch("app.services.room_service.parse_guest_request")
@@ -130,7 +126,6 @@ def test_guest_request_ai_and_single_resolution_guard(mock_parse):
     ).json()
     assert created["review_status"] == "NEEDS_REVIEW"
 
-    # First resolution succeeds
     res1 = client.patch(
         f"/api/requests/{created['id']}/resolve",
         json={"parsed_task": "Deliver extra towels", "create_task": True},
@@ -138,7 +133,6 @@ def test_guest_request_ai_and_single_resolution_guard(mock_parse):
     assert res1.status_code == 200
     assert res1.json()["review_status"] == "RESOLVED"
 
-    # Resolving twice returns 409 instead of creating duplicate tasks
     res2 = client.patch(
         f"/api/requests/{created['id']}/resolve",
         json={"parsed_task": "Deliver extra towels", "create_task": True},
