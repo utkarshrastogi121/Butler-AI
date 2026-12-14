@@ -1,60 +1,63 @@
+import time
 from google import genai
 from google.genai import types
 from app.core.config import settings
 from app.schemas.housekeeping import GeminiParsedRequest
 
-SYSTEM_INSTRUCTION = """
-You are a hotel housekeeping AI assistant. Your job is to convert natural-language guest messages into structured housekeeping data.
-
-Rules:
-1. Extract any actionable physical task for housekeeping staff into `task` (e.g., "Deliver extra towels", "Replace coffee pods", "Fix leaking faucet"). If no physical delivery or maintenance task is requested, set `task` to null.
-2. Extract any scheduling preferences, do-not-disturb requests, or special instructions into `note` (e.g., "Guest requested to skip cleaning today", "Clean after 2 PM"). If none, set `note` to null.
-3. Set `is_clear` to true if at least one clear `task` or `note` is present.
-4. Set `is_clear` to false if the message is gibberish, too vague to act on (e.g., "help", "asdfgh", "idk"), or completely unrelated to hotel stay/housekeeping, and explain why in `reason`.
+SYSTEM_PROMPT = """
+You are a hotel housekeeping assistant. Extract actionable housekeeping tasks and staff notes from a guest's message.
+- Understand any language the guest writes in, and output `task`, `note`, and `reason` in clear English.
+- Set `is_clear=True` if the message contains a valid housekeeping request or instruction (e.g., extra towels, skip cleaning, pillows, toiletries, room cleaning).
+- Set `is_clear=False` if the message is gibberish, random characters, empty/ambiguous, or completely unrelated to hotel housekeeping, and explain why in `reason`.
+- Put physical delivery/cleaning actions in `task` (or `None` if no physical action is needed, such as "skip cleaning today").
+- Put preferences, timing, or "do not disturb / skip cleaning" instructions in `note` (or `None` if none).
 """
+
+MODELS_TO_TRY = [
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
+]
 
 
 def parse_guest_request(raw_message: str) -> GeminiParsedRequest:
-    if not settings.gemini_api_key or settings.gemini_api_key == "your_actual_gemini_api_key_here":
+    text = raw_message.strip()
+    if not text:
+        return GeminiParsedRequest(is_clear=False, reason="Empty guest message")
+
+    if not settings.gemini_api_key:
         return GeminiParsedRequest(
             is_clear=False,
-            reason="Gemini API key is not configured on the server."
+            reason="GEMINI_API_KEY is not configured",
         )
 
-    try:
-        client = genai.Client(api_key=settings.gemini_api_key)
+    client = genai.Client(api_key=settings.gemini_api_key)
+    last_error = "Unknown Gemini error"
 
-        response = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=f"Guest message: {raw_message}",
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
-                response_mime_type="application/json",
-                response_schema=GeminiParsedRequest,
-                temperature=0.1,
-            ),
-        )
+    for model_name in MODELS_TO_TRY:
+        for attempt in range(2):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=text,
+                    config=types.GenerateContentConfig(
+                        system_instruction=SYSTEM_PROMPT,
+                        response_mime_type="application/json",
+                        response_schema=GeminiParsedRequest,
+                        temperature=0.1,
+                    ),
+                )
+                if response.parsed is not None:
+                    return response.parsed
+                return GeminiParsedRequest.model_validate_json(response.text)
+            except Exception as exc:
+                last_error = str(exc)
+                # Retry transient 503/429 spikes once after a short backoff, then try backup model
+                if ("503" in last_error or "429" in last_error or "UNAVAILABLE" in last_error) and attempt == 0:
+                    time.sleep(1.5)
+                    continue
+                break
 
-        # Validate the JSON string returned by Gemini using Pydantic
-        if not response.text:
-            return GeminiParsedRequest(
-                is_clear=False,
-                reason="Empty response returned by Gemini."
-            )
-
-        parsed = GeminiParsedRequest.model_validate_json(response.text)
-
-        # Double-check that at least a task or a note was extracted when marked clear
-        if parsed.is_clear and not parsed.task and not parsed.note:
-            return GeminiParsedRequest(
-                is_clear=False,
-                reason="AI could not extract a concrete task or note."
-            )
-
-        return parsed
-
-    except Exception as exc:
-        return GeminiParsedRequest(
-            is_clear=False,
-            reason=f"Gemini parsing failed: {str(exc)}"
-        )
+    return GeminiParsedRequest(
+        is_clear=False,
+        reason=f"Gemini parsing failed: {last_error}",
+    )
