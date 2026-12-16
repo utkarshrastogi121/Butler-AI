@@ -21,7 +21,6 @@ python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 cp .env.example .env
-pytest -v
 uvicorn app.main:app --reload --port 8000
 ```
 
